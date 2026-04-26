@@ -195,6 +195,21 @@ pub const Window = extern struct {
             );
         };
 
+        pub const @"show-new-tab-button" = struct {
+            pub const name = "show-new-tab-button";
+            const impl = gobject.ext.defineProperty(
+                name,
+                Self,
+                bool,
+                .{
+                    .default = false,
+                    .accessor = gobject.ext.typedAccessor(Self, bool, .{
+                        .getter = Self.getShowNewTabButton,
+                    }),
+                },
+            );
+        };
+
         pub const @"toolbar-style" = struct {
             pub const name = "toolbar-style";
             const impl = gobject.ext.defineProperty(
@@ -667,6 +682,7 @@ pub const Window = extern struct {
             "tabs-autohide",
             "tabs-visible",
             "tabs-wide",
+            "show-new-tab-button",
             "toolbar-style",
             "titlebar-style",
         }) |key| {
@@ -1037,6 +1053,12 @@ pub const Window = extern struct {
         const priv = self.private();
         const config = if (priv.config) |v| v.get() else return true;
         return config.@"gtk-wide-tabs";
+    }
+
+    fn getShowNewTabButton(self: *Self) bool {
+        const priv = self.private();
+        const config = if (priv.config) |v| v.get() else return false;
+        return config.@"gtk-show-new-tab-button";
     }
 
     fn getToolbarStyle(self: *Self) adw.ToolbarStyle {
@@ -2065,6 +2087,7 @@ pub const Window = extern struct {
                 properties.@"tabs-autohide".impl,
                 properties.@"tabs-visible".impl,
                 properties.@"tabs-wide".impl,
+                properties.@"show-new-tab-button".impl,
                 properties.@"toolbar-style".impl,
                 properties.@"titlebar-style".impl,
             });

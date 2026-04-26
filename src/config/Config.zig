@@ -3638,6 +3638,18 @@ else
 /// which is the old style.
 @"gtk-wide-tabs": bool = true,
 
+/// If `true`, show a "new tab" button at the end of the tab bar. Clicking
+/// it has the same effect as the `new_tab` keybinding action.
+///
+/// This is most useful when paired with `window-show-tab-bar = always`, so
+/// the tab bar (and the new-tab button on it) remain visible even with a
+/// single tab.
+///
+/// The default is `false` to preserve the existing UI; users can opt in.
+///
+/// Only supported on Linux (GTK).
+@"gtk-show-new-tab-button": bool = false,
+
 /// Custom CSS files to be loaded.
 ///
 /// GTK CSS documentation can be found at the following links:
