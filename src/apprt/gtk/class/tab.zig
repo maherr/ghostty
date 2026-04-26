@@ -490,6 +490,26 @@ pub const Tab = extern struct {
         const zoomed = zoomed_ != 0;
         const bell_ringing = bell_ringing_ != 0;
 
+        // Detect a "<single non-ASCII codepoint><space>..." pattern at the
+        // start of the terminal-set title. Some TUIs (notably Claude Code)
+        // emit a leading status glyph (Braille spinner frames, asterisk
+        // variants, etc.) followed by a space and the actual topic. When a
+        // manual override is in effect we still want to surface that glyph
+        // so the user keeps the running-state indicator alongside their
+        // custom name.
+        const term_glyph_prefix: ?[]const u8 = blk: {
+            const t = terminal_ orelse break :blk null;
+            const t_span = std.mem.span(t);
+            if (t_span.len < 2) break :blk null;
+            const c0 = t_span[0];
+            if (c0 < 0x80) break :blk null;
+            const cp_len: usize =
+                if ((c0 & 0xE0) == 0xC0) 2 else if ((c0 & 0xF0) == 0xE0) 3 else if ((c0 & 0xF8) == 0xF0) 4 else break :blk null;
+            if (t_span.len < cp_len + 1) break :blk null;
+            if (t_span[cp_len] != ' ') break :blk null;
+            break :blk t_span[0 .. cp_len + 1];
+        };
+
         // Our plain title is the manually tab overridden title if it exists,
         // otherwise the overridden title if it exists, otherwise
         // the terminal title if it exists, otherwise a default string.
@@ -529,6 +549,16 @@ pub const Tab = extern struct {
         // If we're zoomed, prefix with the magnifying glass emoji.
         if (zoomed) {
             buf.writer.writeAll("🔍 ") catch {};
+        }
+
+        // If a manual override is active and the terminal-set title carries
+        // a status-glyph prefix, prepend that prefix so the override does
+        // not lose the running indicator (e.g. Claude Code spinner frames).
+        const using_override = tab_override_ != null or surface_override_ != null;
+        if (using_override) {
+            if (term_glyph_prefix) |pfx| {
+                buf.writer.writeAll(pfx) catch {};
+            }
         }
 
         buf.writer.writeAll(plain) catch return glib.ext.dupeZ(u8, plain);
