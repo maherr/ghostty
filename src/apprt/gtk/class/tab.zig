@@ -259,6 +259,96 @@ pub const Tab = extern struct {
         priv.title_override = null;
         if (title) |v| priv.title_override = glib.ext.dupeZ(u8, v);
         self.as(gobject.Object).notifyByPspec(properties.@"title-override".impl.param_spec);
+
+        // If the user just set a manual override AND the active surface is
+        // running tmux as its foreground process, propagate the rename to
+        // tmux's window name by injecting a Ctrl-B :rename-window <name>
+        // <Enter> keystroke sequence. This keeps the Ghosttier tab title
+        // and tmux's status bar in sync when the user manually renames.
+        if (title) |v| syncRenameToTmux(self, v);
+    }
+
+    fn syncRenameToTmux(self: *Self, name: []const u8) void {
+        const gtk_surface = self.getActiveSurface() orelse return;
+        const core = gtk_surface.core() orelse return;
+        const fg_pid = core.io.getProcessInfo(.foreground_pid) orelse return;
+
+        // Confirm the foreground is a tmux client.
+        var comm_path_buf: [64]u8 = undefined;
+        const comm_path = std.fmt.bufPrint(&comm_path_buf, "/proc/{d}/comm", .{fg_pid}) catch return;
+        var comm_file = std.fs.openFileAbsolute(comm_path, .{}) catch return;
+        defer comm_file.close();
+        var comm_buf: [64]u8 = undefined;
+        const comm_n = comm_file.readAll(&comm_buf) catch return;
+        const comm = std.mem.trim(u8, comm_buf[0..comm_n], &std.ascii.whitespace);
+        if (!std.mem.startsWith(u8, comm, "tmux")) return;
+
+        const alloc = Application.default().allocator();
+
+        // Ask tmux which session our client (fg_pid) is attached to. tmux
+        // client processes do NOT carry a TMUX env var (only their child
+        // shells do), so we can't read it from /proc/<pid>/environ —
+        // instead we query the running tmux server directly.
+        var list_child: std.process.Child = .init(
+            &.{ "tmux", "list-clients", "-F", "#{client_pid} #{session_id}" },
+            alloc,
+        );
+        list_child.stdin_behavior = .Ignore;
+        list_child.stdout_behavior = .Pipe;
+        list_child.stderr_behavior = .Ignore;
+
+        list_child.spawn() catch |err| {
+            log.warn("syncRenameToTmux: list-clients spawn failed: {}", .{err});
+            return;
+        };
+        const stdout = list_child.stdout.?.readToEndAlloc(alloc, 1 << 16) catch {
+            _ = list_child.wait() catch {};
+            return;
+        };
+        defer alloc.free(stdout);
+        _ = list_child.wait() catch {};
+
+        // Parse `<pid> <session_id>` lines, find the one matching our fg_pid.
+        var session_id_buf: [64]u8 = undefined;
+        var session_id: ?[]const u8 = null;
+        var line_iter = std.mem.tokenizeAny(u8, stdout, "\n\r");
+        while (line_iter.next()) |line| {
+            var parts = std.mem.tokenizeScalar(u8, line, ' ');
+            const pid_str = parts.next() orelse continue;
+            const sid = parts.next() orelse continue;
+            const parsed = std.fmt.parseInt(@TypeOf(fg_pid), pid_str, 10) catch continue;
+            if (parsed != fg_pid) continue;
+            if (sid.len > session_id_buf.len) break;
+            @memcpy(session_id_buf[0..sid.len], sid);
+            session_id = session_id_buf[0..sid.len];
+            break;
+        }
+
+        const sid = session_id orelse {
+            log.warn("syncRenameToTmux: no tmux client with pid {d} in list-clients output", .{fg_pid});
+            return;
+        };
+
+        // Rename the active window of that session.
+        var rename_child: std.process.Child = .init(
+            &.{ "tmux", "rename-window", "-t", sid, name },
+            alloc,
+        );
+        rename_child.stdin_behavior = .Ignore;
+        rename_child.stdout_behavior = .Ignore;
+        rename_child.stderr_behavior = .Ignore;
+
+        const term = rename_child.spawnAndWait() catch |err| {
+            log.warn("syncRenameToTmux: rename-window spawn failed: {}", .{err});
+            return;
+        };
+        switch (term) {
+            .Exited => |code| if (code != 0) log.warn(
+                "syncRenameToTmux: tmux rename-window exited {d} (sid={s})",
+                .{ code, sid },
+            ),
+            else => log.warn("syncRenameToTmux: tmux rename-window terminated abnormally", .{}),
+        }
     }
     fn titleDialogSet(
         _: *TitleDialog,
