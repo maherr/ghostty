@@ -3722,8 +3722,11 @@ term: []const u8 = "xterm-ghostty",
 ///
 /// Available options:
 ///
-///   * `auto` - Automatically choose the best backend for the platform
-///     based on available options.
+///   * `auto` - Automatically choose the best backend for the platform.
+///     On Linux this currently means `epoll`, because some kernels
+///     (6.17+) have an `io_uring_setup` accounting issue that can cause
+///     new surfaces to fail with `ENOMEM` after a process has been alive
+///     long enough. Set `io_uring` explicitly if you want to opt back in.
 ///   * `epoll` - Use the `epoll` API
 ///   * `io_uring` - Use the `io_uring` API
 ///
