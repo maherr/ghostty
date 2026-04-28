@@ -1333,26 +1333,39 @@ pub const Application = extern struct {
         const priv = self.private();
         const config = priv.config.get();
 
-        // If our backend is auto then we have no setup to do.
-        if (config.@"async-backend" == .auto) return;
-
         // Setup our event loop backend to the preferred method
+        const backend = config.@"async-backend";
         const result: bool = switch (config.@"async-backend") {
-            .auto => unreachable,
+            .auto => if (@import("builtin").os.tag == .linux)
+                if (comptime xev.dynamic) xev.prefer(.epoll) else false
+            else
+                return,
             .epoll => if (comptime xev.dynamic) xev.prefer(.epoll) else false,
             .io_uring => if (comptime xev.dynamic) xev.prefer(.io_uring) else false,
         };
 
         if (result) {
-            log.info(
-                "libxev manual backend={s}",
-                .{@tagName(xev.backend)},
-            );
+            switch (backend) {
+                .auto => log.info(
+                    "libxev auto backend=epoll (linux: avoiding io_uring kernel accounting bug)",
+                    .{},
+                ),
+                else => log.info(
+                    "libxev manual backend={s}",
+                    .{@tagName(xev.backend)},
+                ),
+            }
         } else {
-            log.warn(
-                "libxev manual backend failed, using default={s}",
-                .{@tagName(xev.backend)},
-            );
+            switch (backend) {
+                .auto => log.warn(
+                    "libxev auto backend=epoll failed, using default={s}",
+                    .{@tagName(xev.backend)},
+                ),
+                else => log.warn(
+                    "libxev manual backend failed, using default={s}",
+                    .{@tagName(xev.backend)},
+                ),
+            }
         }
     }
 

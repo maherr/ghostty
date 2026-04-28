@@ -2736,6 +2736,16 @@ pub const Surface = extern struct {
         };
     }
 
+    fn idleCloseAfterInitFailure(ud: ?*anyopaque) callconv(.c) void {
+        const self: *Self = @ptrCast(@alignCast(ud orelse return));
+        defer self.unref();
+
+        // Re-entrancy guard: if a later resize did manage to init the
+        // surface, don't close it.
+        if (self.private().core_surface != null) return;
+        self.close();
+    }
+
     fn gcMouseDown(
         gesture: *gtk.GestureClick,
         _: c_int,
@@ -3325,6 +3335,7 @@ pub const Surface = extern struct {
         // If we don't have a surface, then we initialize it.
         self.initSurface() catch |err| {
             log.warn("surface failed to initialize err={}", .{err});
+            _ = glib.idleAddOnce(idleCloseAfterInitFailure, self.ref());
         };
     }
 
