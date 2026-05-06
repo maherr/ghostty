@@ -264,6 +264,11 @@ pub const Window = extern struct {
         /// See tabOverviewOpen for why we have this.
         tab_overview_focus_timer: ?c_uint = null,
 
+        /// Idle source that opens additional initial tabs per
+        /// `window-initial-tabs`. Tracked here so we can cancel
+        /// it if the window is disposed before it fires.
+        initial_tabs_source: ?c_uint = null,
+
         /// A weak reference to a command palette.
         command_palette: WeakRef(CommandPalette) = .empty,
 
@@ -361,6 +366,14 @@ pub const Window = extern struct {
         // We need to do this so that the title initializes properly,
         // I think because its a dynamic getter.
         self.as(gobject.Object).notifyByPspec(properties.@"active-surface".impl.param_spec);
+
+        // If `window-initial-tabs` is set above 1, schedule an idle to add
+        // the remaining tabs after the application has mounted the first
+        // surface. The idle fires after `initAndShowWindow` has called
+        // `newTabForWindow`, so tab 1 already exists by then.
+        if (config.@"window-initial-tabs" > 1) {
+            priv.initial_tabs_source = glib.idleAdd(initialTabsIdle, self);
+        }
     }
 
     /// Setup our action map.
@@ -404,6 +417,37 @@ pub const Window = extern struct {
     /// The new tab will be selected.
     pub fn newTab(self: *Self, parent_: ?*CoreSurface) void {
         _ = self.newTabPage(parent_, .tab, .none);
+    }
+
+    /// Idle handler that opens the additional tabs requested by
+    /// `window-initial-tabs` and restores focus to tab 1. Reschedules
+    /// itself if the application has not yet added the first tab.
+    fn initialTabsIdle(ud: ?*anyopaque) callconv(.c) c_int {
+        const self: *Self = @ptrCast(@alignCast(ud orelse return 0));
+        const priv = self.private();
+
+        // The first tab is added synchronously by initAndShowWindow after
+        // construction returns, but be defensive and reschedule if the race
+        // ever changes shape.
+        if (priv.tab_view.getNPages() < 1) return 1;
+
+        priv.initial_tabs_source = null;
+
+        const config = if (priv.config) |v| v.get() else return 0;
+        const target: u8 = config.@"window-initial-tabs";
+        if (target <= 1) return 0;
+
+        const parent: ?*CoreSurface = if (self.getActiveSurface()) |s| s.core() else null;
+        var i: u8 = 1;
+        while (i < target) : (i += 1) {
+            self.newTab(parent);
+        }
+
+        // Restore focus to the first tab; newTabPage selects each newly
+        // inserted page so the last-added tab would otherwise be active.
+        priv.tab_view.setSelectedPage(priv.tab_view.getNthPage(0));
+
+        return 0;
     }
 
     pub fn newTabForWindow(
@@ -1235,6 +1279,11 @@ pub const Window = extern struct {
         const priv = self.private();
 
         priv.command_palette.set(null);
+
+        if (priv.initial_tabs_source) |source| {
+            _ = glib.Source.remove(source);
+            priv.initial_tabs_source = null;
+        }
 
         if (priv.config) |v| {
             v.unref();

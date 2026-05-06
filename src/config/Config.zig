@@ -2264,6 +2264,15 @@ keybind: Keybinds = .{},
 /// Currently only supported on Linux (GTK).
 @"window-show-tab-bar": WindowShowTabBar = .auto,
 
+/// Number of tabs to open in each new window. The default of `1` matches
+/// historical behavior. Values greater than `1` open additional tabs after
+/// the first surface mounts and leave focus on tab 1.
+///
+/// Clamped to `[1, 16]`.
+///
+/// Currently only supported on Linux (GTK).
+@"window-initial-tabs": u8 = 1,
+
 /// Background color for the window titlebar. This only takes effect if
 /// window-theme is set to ghostty. Currently only supported in the GTK app
 /// runtime.
@@ -4678,6 +4687,7 @@ pub fn finalize(self: *Config) !void {
     // Minimum window size
     if (self.@"window-width" > 0) self.@"window-width" = @max(10, self.@"window-width");
     if (self.@"window-height" > 0) self.@"window-height" = @max(4, self.@"window-height");
+    self.@"window-initial-tabs" = @min(16, @max(1, self.@"window-initial-tabs"));
 
     // If URLs are disabled, cut off the first link. The first link is
     // always the URL matcher.
